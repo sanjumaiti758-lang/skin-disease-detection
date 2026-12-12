@@ -8,7 +8,7 @@ ICD-10 classification code lookup, and Google-style "Did you mean?" spell correc
 import re
 import difflib
 from functools import lru_cache
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Any
 
 # Standardized Skin Disease Taxonomy with ICD-10 Codes, Scientific Names, and Common Names (Google Health Standard)
 SKIN_DISEASE_TAXONOMY: Dict[str, Dict[str, Any]] = {

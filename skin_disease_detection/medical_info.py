@@ -12,12 +12,12 @@ import json
 import threading
 
 try:
-    from .disease_nlp import correct_disease_name, SKIN_DISEASE_TAXONOMY
+    from .disease_nlp import correct_disease_name
 except (ImportError, ValueError):
     try:
-        from disease_nlp import correct_disease_name, SKIN_DISEASE_TAXONOMY
+        from disease_nlp import correct_disease_name
     except ImportError:
-        from skin_disease_detection.disease_nlp import correct_disease_name, SKIN_DISEASE_TAXONOMY
+        from skin_disease_detection.disease_nlp import correct_disease_name
 
 
 MEDICAL_DATABASE = {

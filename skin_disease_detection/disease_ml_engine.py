@@ -7,7 +7,6 @@ and Google Health Taxonomy Resolution.
 """
 
 import os
-import sys
 import re
 import json
 import time
@@ -16,7 +15,6 @@ import threading
 import base64
 import io
 import logging
-import warnings
 from collections import OrderedDict
 import numpy as np
 from typing import Dict, List, Tuple, Optional, Any
@@ -65,15 +63,12 @@ except Exception:
     pass
 
 try:
-    from .medical_info import get_medical_info, has_curated_medical_info, MEDICAL_DATABASE
-    from .disease_nlp import correct_disease_name, SKIN_DISEASE_TAXONOMY
+    from .medical_info import get_medical_info, has_curated_medical_info
 except (ImportError, ValueError):
     try:
-        from medical_info import get_medical_info, has_curated_medical_info, MEDICAL_DATABASE
-        from disease_nlp import correct_disease_name, SKIN_DISEASE_TAXONOMY
+        from medical_info import get_medical_info, has_curated_medical_info
     except ImportError:
-        from skin_disease_detection.medical_info import get_medical_info, has_curated_medical_info, MEDICAL_DATABASE
-        from skin_disease_detection.disease_nlp import correct_disease_name, SKIN_DISEASE_TAXONOMY
+        from skin_disease_detection.medical_info import get_medical_info, has_curated_medical_info
 
 
 # Standard 14 Diseases Taxonomy (Alphabetical order matching trained model)

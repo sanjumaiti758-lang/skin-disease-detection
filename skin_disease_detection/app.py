@@ -1,6 +1,5 @@
 import os
 import sys
-import re
 import warnings
 import logging
 import sqlite3

@@ -2,7 +2,6 @@ import os
 import sys
 import warnings
 import logging
-import importlib.util
 import subprocess
 
 # Suppress noisy C++ TensorFlow logs and warnings in terminal
