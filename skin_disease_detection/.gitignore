@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+**/venv/
+**/.venv/
+
+# Secrets & Runtime Caches
+.env
+.env.*
+!.env.example
+.gemini_key
+gemini_key
+.secret_key
+secret_key
+.ai_medical_cache.json
+
+# User uploads
+**/static/uploads/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE and system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Python testing
+.pytest_cache/
+.coverage

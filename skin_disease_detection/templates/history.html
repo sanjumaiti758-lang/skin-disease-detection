@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prediction History - AI Skin Detection</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <nav>
+        <h2>Prediction History</h2>
+        <div>
+            <a href="{{ url_for('index') }}">Home</a>
+            <a href="{{ url_for('medicine_search') }}">🎙️ Medicine Voice Search</a>
+            {% if logged_in %}
+            <a href="{{ url_for('logout') }}">Logout</a>
+            {% else %}
+            <a href="{{ url_for('login') }}">Login</a>
+            <a href="{{ url_for('register') }}">Register</a>
+            {% endif %}
+        </div>
+    </nav>
+
+    <div class="container container-wide">
+        <div class="history-header-bar">
+            <div>
+                <h1>Medical Analysis History</h1>
+                <small style="color: #64748b; font-weight: 500;">Showing {{ predictions|length }} valid scan{{ '' if predictions|length == 1 else 's' }}</small>
+            </div>
+            {% if predictions %}
+            <form action="{{ url_for('clear_history') }}" method="POST" onsubmit="return confirm('Are you sure you want to delete all analysis history?');" style="margin:0;">
+                <button type="submit" class="button button-danger button-sm">🗑️ Clear All History</button>
+            </form>
+            {% endif %}
+        </div>
+
+        {% with messages = get_flashed_messages() %}
+        {% if messages %}
+        {% for message in messages %}
+        <p class="message">{{ message }}</p>
+        {% endfor %}
+        {% endif %}
+        {% endwith %}
+
+        {% if is_guest %}
+        <div class="info-banner-guest" style="margin-bottom: 25px;">
+            <strong>💡 Guest View:</strong> Showing all saved guest analysis scans. 
+            <a href="{{ url_for('register') }}">Register</a> or <a href="{{ url_for('login') }}">Log in</a> to save scans to your personal account.
+        </div>
+        {% endif %}
+
+        {% if predictions %}
+
+        <table class="history-table">
+            <thead>
+                <tr>
+                    <th>Image</th>
+                    <th>Prediction &amp; Urgency</th>
+                    <th>Confidence</th>
+                    <th>Recommended Specialist &amp; Department</th>
+                    <th>Suggested Medicines</th>
+                    <th>Date</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in predictions %}
+                <tr>
+                    <td>
+                        <img src="{{ url_for('static', filename='uploads/' + item['image']) }}" class="history-thumb" alt="Scan thumbnail">
+                    </td>
+                    <td>
+                        <strong>{{ item['medical_data'].get('disease_name', item['prediction']) }}</strong><br>
+                        {% if item['medical_data'].get('icd10_code') %}
+                        <span class="icd10-badge" style="font-size:0.75rem; margin:4px 0; display:inline-block;">{{ item['medical_data']['icd10_code'] }}</span><br>
+                        {% endif %}
+                        <span class="badge badge-{{ item['medical_data']['urgency_level'] }}">
+                            {{ item['medical_data']['urgency'] }}
+                        </span>
+                    </td>
+                    <td>
+                        <span class="confidence-pill">{{ item['display_confidence'] }}</span>
+                    </td>
+                    <td>
+                        <small><strong>Dept:</strong> {{ item['medical_data']['department'] }}</small><br>
+                        <small><strong>Specialist:</strong> {{ item['medical_data']['specialist'] }}</small>
+                    </td>
+                    <td>
+                        <ul class="mini-med-list">
+                            {% for med in item['medical_data']['medicines'][:3] %}
+                            <li><span class="med-pill-sm">{{ med }}</span></li>
+                            {% endfor %}
+                        </ul>
+                    </td>
+                    <td>
+                        <small>{{ item['created_at'] }}</small>
+                    </td>
+                    <td>
+                        <form action="{{ url_for('delete_history_item', prediction_id=item['id']) }}" method="POST" onsubmit="return confirm('Delete this analysis record?');" style="margin:0;">
+                            <button type="submit" class="button button-danger button-sm">🗑️ Delete</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        {% else %}
+
+        <div class="empty-state-box">
+            <span style="font-size: 3rem;">📋</span>
+            <p class="empty-state">No prediction history available for this session. Upload or capture a skin lesion scan on the Home page to get an AI analysis.</p>
+            <a href="{{ url_for('index') }}" class="button">Go to Analysis Portal</a>
+        </div>
+
+        {% endif %}
+    </div>
+
+</body>
+
+</html>

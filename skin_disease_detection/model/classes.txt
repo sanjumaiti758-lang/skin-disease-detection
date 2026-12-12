@@ -1,0 +1,14 @@
+Acne Vulgaris
+Actinic Keratosis
+Basal Cell Carcinoma
+Contact Dermatitis
+Dermatofibroma
+Eczema
+Melanocytic Nevus
+Melanoma
+Psoriasis
+Ringworm
+Rosacea
+Seborrheic Keratosis
+Squamous Cell Carcinoma
+Vascular Lesion

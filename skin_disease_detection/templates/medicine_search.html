@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Search Medicine & Treatment - AI Skin Detection</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+
+    <nav>
+        <h2>AI Skin Detection</h2>
+        <div>
+            <a href="{{ url_for('index') }}">Home</a>
+            <a href="{{ url_for('medicine_search') }}" class="active-nav">🎙️ Medicine Voice Search</a>
+            <a href="{{ url_for('history') }}">History</a>
+            {% if logged_in %}
+            <a href="{{ url_for('logout') }}">Logout</a>
+            {% else %}
+            <a href="{{ url_for('login') }}">Login</a>
+            <a href="{{ url_for('register') }}">Register</a>
+            {% endif %}
+        </div>
+    </nav>
+
+    <div class="container container-wide">
+        <h1>🎙️ Medicine & Medical Voice Search</h1>
+        <p class="subtitle">
+            Speak into your microphone or type a skin condition to instantly discover <strong>suggested medicines</strong>, <strong>recommended specialists</strong>, and <strong>treatment guidance</strong>.
+        </p>
+
+        <!-- Voice Search Control Box -->
+        <div class="voice-search-box">
+            <div class="mic-wrapper">
+                <button type="button" id="mic-btn" class="mic-btn" onclick="toggleVoiceSearch()" title="Click to speak">
+                    🎙️
+                </button>
+                <div id="mic-status" class="mic-status-text">Click microphone to speak your search query</div>
+            </div>
+
+            <div class="search-input-wrapper">
+                <input type="text" id="search-input" placeholder="e.g. 'Medicines for Eczema', 'Melanoma', 'Psoriasis'..." onkeyup="handleSearchKey(event)" oninput="handleSearchInput(event)" autocomplete="off">
+                <button type="button" class="button" onclick="performSearch()">Search Medicine</button>
+                <div id="autocomplete-dropdown" class="autocomplete-dropdown" style="display:none;"></div>
+            </div>
+
+            <!-- Quick Condition Suggestion Pills -->
+            <div class="quick-pills">
+                <span class="quick-label">Popular Searches:</span>
+                <button type="button" class="pill-btn" onclick="quickSearch('Eczema')">Eczema</button>
+                <button type="button" class="pill-btn" onclick="quickSearch('Melanoma')">Melanoma</button>
+                <button type="button" class="pill-btn" onclick="quickSearch('Psoriasis')">Psoriasis</button>
+                <button type="button" class="pill-btn" onclick="quickSearch('Acne')">Acne</button>
+                <button type="button" class="pill-btn" onclick="quickSearch('Basal Cell Carcinoma')">Basal Cell</button>
+                <button type="button" class="pill-btn" onclick="quickSearch('Actinic Keratosis')">Actinic Keratosis</button>
+                <button type="button" class="pill-btn" onclick="quickSearch('Ringworm')">Ringworm</button>
+                <button type="button" class="pill-btn" onclick="quickSearch('Rosacea')">Rosacea</button>
+            </div>
+        </div>
+
+        <!-- Google-Style 'Did You Mean?' Auto-Correction Banner -->
+        <div id="did-you-mean-banner" class="did-you-mean-banner" style="display:none; margin-top:20px;"></div>
+
+        <!-- Search Results Card Container -->
+        <div id="result-card" class="medical-card" style="display:none; margin-top:20px;">
+            <div class="card-header-bar">
+                <div>
+                    <span id="res-urgency" class="badge"></span>
+                    <span id="res-icd10" class="icd10-badge"></span>
+                    <h2 id="res-name" style="margin:10px 0 2px 0; color:#0f172a;"></h2>
+                    <div id="res-common-name" class="common-name-tag"></div>
+                </div>
+                <!-- Speaker Button -->
+                <button type="button" id="res-speaker-btn" class="button" onclick="speakSearchResults()">
+                    🔊 Read Medicines Out Loud
+                </button>
+            </div>
+
+
+            <p id="res-desc" class="description-text" style="margin-bottom:20px;"></p>
+
+            <div class="medical-grid">
+                <div class="medical-section">
+                    <h4>Recommended Specialist & Department</h4>
+                    <p class="medical-highlight">
+                        <strong>Department:</strong> <span id="res-dept"></span><br>
+                        <strong>Specialist:</strong> <span id="res-spec"></span>
+                    </p>
+                </div>
+
+                <div class="medical-section">
+                    <h4>Suggested Medicines & Topical Treatments</h4>
+                    <ul id="res-medicines" class="medicine-list"></ul>
+                </div>
+
+                <div class="medical-section">
+                    <h4>Recommended Diagnostic Tests</h4>
+                    <ul id="res-tests" class="test-list"></ul>
+                </div>
+
+                <div class="medical-section">
+                    <h4>Self-Care & Hygiene Advice</h4>
+                    <ul id="res-tips" class="tip-list"></ul>
+                </div>
+            </div>
+        </div>
+
+        <div class="disclaimer-banner" style="margin-top:30px;">
+            <strong>Medical Disclaimer:</strong> Suggested medicines and treatments are for educational guidance. Always consult a certified dermatologist or licensed physician for clinical diagnosis and prescription.
+        </div>
+    </div>
+
+    <script>
+        let recognition = null;
+        let isListening = false;
+        let currentSearchResult = null;
+
+        // Initialize Web Speech Recognition API if supported
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        if (SpeechRecognition) {
+            try {
+                recognition = new SpeechRecognition();
+                recognition.continuous = false;
+                recognition.interimResults = false;
+                recognition.lang = 'en-US';
+
+                recognition.onstart = function() {
+                    isListening = true;
+                    const micBtn = document.getElementById('mic-btn');
+                    const micStatus = document.getElementById('mic-status');
+                    micBtn.classList.add('listening');
+                    micStatus.innerText = '🎙️ Listening... Speak your search query now';
+                    micStatus.style.color = '#e11d48';
+                };
+
+                recognition.onresult = function(event) {
+                    const transcript = event.results[0][0].transcript;
+                    document.getElementById('search-input').value = transcript;
+                    stopVoiceSearch();
+                    performSearch(transcript);
+                };
+
+                recognition.onerror = function(event) {
+                    stopVoiceSearch();
+                    const status = document.getElementById('mic-status');
+                    if (event.error === 'not-allowed') {
+                        status.innerText = 'Microphone permission denied or blocked over HTTP. You can type in the search bar below.';
+                    } else {
+                        status.innerText = 'Voice search note: ' + event.error + '. Try typing in the search bar below.';
+                    }
+                    status.style.color = '#e11d48';
+                };
+
+                recognition.onend = function() {
+                    stopVoiceSearch();
+                };
+            } catch (err) {
+                console.log('SpeechRecognition setup error:', err);
+            }
+        }
+
+        function toggleVoiceSearch() {
+            if (!SpeechRecognition || !recognition) {
+                alert('Voice search is not supported or restricted by browser security in this environment. Please type your query in the search bar.');
+                return;
+            }
+
+            if (isListening) {
+                try { recognition.stop(); } catch(e){}
+                stopVoiceSearch();
+            } else {
+                try {
+                    recognition.start();
+                } catch (e) {
+                    console.log('Recognition start issue:', e);
+                }
+            }
+        }
+
+        function stopVoiceSearch() {
+            isListening = false;
+            const micBtn = document.getElementById('mic-btn');
+            const micStatus = document.getElementById('mic-status');
+            micBtn.classList.remove('listening');
+            micStatus.innerText = 'Click microphone to speak your search query';
+            micStatus.style.color = '#64748b';
+        }
+
+        let debounceTimer = null;
+
+        function handleSearchKey(e) {
+            if (e.key === 'Enter') {
+                hideAutocomplete();
+                performSearch();
+            }
+        }
+
+        function handleSearchInput(e) {
+            const query = e.target.value.trim();
+            if (debounceTimer) clearTimeout(debounceTimer);
+
+            if (query.length < 2) {
+                hideAutocomplete();
+                return;
+            }
+
+            debounceTimer = setTimeout(async () => {
+                try {
+                    const response = await fetch(`/api/suggest-disease?q=${encodeURIComponent(query)}`);
+                    const data = await response.json();
+                    if (data.suggestions && data.suggestions.length > 0) {
+                        renderAutocomplete(data.suggestions);
+                    } else {
+                        hideAutocomplete();
+                    }
+                } catch (err) {
+                    console.log('Autocomplete error:', err);
+                }
+            }, 200);
+        }
+
+        function renderAutocomplete(suggestions) {
+            const box = document.getElementById('autocomplete-dropdown');
+            box.innerHTML = '';
+            suggestions.forEach(item => {
+                const div = document.createElement('div');
+                div.className = 'autocomplete-item';
+                div.innerHTML = `
+                    <div>
+                        <div class="autocomplete-title">${item.scientific_name}</div>
+                        <div class="autocomplete-subtitle">${item.common_name}</div>
+                    </div>
+                    <span class="icd10-badge" style="font-size:0.75rem;">${item.icd10_code}</span>
+                `;
+                div.onclick = () => {
+                    document.getElementById('search-input').value = item.scientific_name;
+                    hideAutocomplete();
+                    performSearch(item.scientific_name);
+                };
+                box.appendChild(div);
+            });
+            box.style.display = 'block';
+        }
+
+        function hideAutocomplete() {
+            const box = document.getElementById('autocomplete-dropdown');
+            if (box) box.style.display = 'none';
+        }
+
+        document.addEventListener('click', function(e) {
+            const wrapper = document.querySelector('.search-input-wrapper');
+            if (wrapper && !wrapper.contains(e.target)) {
+                hideAutocomplete();
+            }
+        });
+
+        function quickSearch(query) {
+            document.getElementById('search-input').value = query;
+            hideAutocomplete();
+            performSearch(query);
+        }
+
+        async function performSearch(customQuery) {
+            hideAutocomplete();
+            const query = customQuery || document.getElementById('search-input').value.trim();
+            if (!query) {
+                alert('Please enter or speak a skin condition or medicine query.');
+                return;
+            }
+
+            try {
+                const response = await fetch(`/api/medicine-info?q=${encodeURIComponent(query)}`);
+                const data = await response.json();
+
+                if (data.result) {
+                    renderResult(data.result);
+                }
+            } catch (err) {
+                console.error('Search error:', err);
+                alert('Error retrieving medicine suggestions. Please try again.');
+            }
+        }
+
+        function renderResult(info) {
+            currentSearchResult = info;
+            const card = document.getElementById('result-card');
+            const dymBanner = document.getElementById('did-you-mean-banner');
+
+            // Render Google-style 'Did You Mean?' banner if corrected
+            if (info.is_corrected || info.did_you_mean) {
+                dymBanner.innerHTML = `
+                    🔍 <span>${info.did_you_mean || 'Did you mean: ' + info.scientific_name + '?'}</span>
+                    <a onclick="quickSearch('${info.scientific_name}')">Apply Correction</a>
+                `;
+                dymBanner.style.display = 'flex';
+            } else {
+                dymBanner.style.display = 'none';
+            }
+
+            card.style.display = 'block';
+
+            document.getElementById('res-name').innerText = info.disease_name || info.scientific_name;
+            document.getElementById('res-desc').innerText = info.description;
+
+            const urgencyBadge = document.getElementById('res-urgency');
+            urgencyBadge.innerText = info.urgency;
+            urgencyBadge.className = `badge badge-${info.urgency_level}`;
+
+            const icd10Badge = document.getElementById('res-icd10');
+            if (icd10Badge) {
+                icd10Badge.innerText = info.icd10_code || 'ICD-10: Cutaneous';
+            }
+
+            const commonNameTag = document.getElementById('res-common-name');
+            if (commonNameTag) {
+                commonNameTag.innerText = info.common_name ? `AKA: ${info.common_name}` : '';
+            }
+
+            document.getElementById('res-dept').innerText = info.department;
+            document.getElementById('res-spec').innerText = info.specialist;
+
+            // Render Medicines
+            const medList = document.getElementById('res-medicines');
+            medList.innerHTML = '';
+            info.medicines.forEach(med => {
+                const li = document.createElement('li');
+                li.innerHTML = `<span class="med-pill">${med}</span>`;
+                medList.appendChild(li);
+            });
+
+            // Render Tests
+            const testList = document.getElementById('res-tests');
+            testList.innerHTML = '';
+            info.diagnostic_tests.forEach(test => {
+                const li = document.createElement('li');
+                li.innerText = test;
+                testList.appendChild(li);
+            });
+
+            // Render Tips
+            const tipList = document.getElementById('res-tips');
+            tipList.innerHTML = '';
+            info.care_tips.forEach(tip => {
+                const li = document.createElement('li');
+                li.innerText = tip;
+                tipList.appendChild(li);
+            });
+
+            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+
+
+        function speakSearchResults() {
+            if (!currentSearchResult) return;
+            if (!('speechSynthesis' in window)) {
+                alert('Text-to-speech audio speaker is not supported in this browser.');
+                return;
+            }
+
+            window.speechSynthesis.cancel();
+            const text = `Medicine suggestions for ${currentSearchResult.disease_name}. Urgency level: ${currentSearchResult.urgency}. Recommended department: ${currentSearchResult.department}, specialist: ${currentSearchResult.specialist}. Suggested medicines include: ${currentSearchResult.medicines.join(', ')}. Key self care tips: ${currentSearchResult.care_tips.join('. ')}. Remember to consult a licensed dermatologist for official prescriptions.`;
+
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = 1.0;
+            const voices = window.speechSynthesis.getVoices();
+            const englishVoice = voices.find(v => v.lang && v.lang.includes('en'));
+            if (englishVoice) utterance.voice = englishVoice;
+
+            window.speechSynthesis.speak(utterance);
+        }
+
+        if ('speechSynthesis' in window) {
+            window.speechSynthesis.onvoiceschanged = () => { window.speechSynthesis.getVoices(); };
+        }
+    </script>
+</body>
+
+</html>
