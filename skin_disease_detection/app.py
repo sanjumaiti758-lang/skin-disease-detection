@@ -4,6 +4,7 @@ import warnings
 import logging
 import sqlite3
 import secrets
+import tempfile
 
 from dotenv import load_dotenv
 
@@ -30,7 +31,8 @@ from flask import (  # type: ignore
     url_for,
     session,
     flash,
-    jsonify
+    jsonify,
+    send_from_directory
 )
 
 from werkzeug.utils import secure_filename  # type: ignore
@@ -53,9 +55,18 @@ except (ImportError, ValueError):
 
 
 
+IS_SERVERLESS = bool(
+    os.environ.get("VERCEL")
+    or os.environ.get("VERCEL_ENV")
+    or os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    or not os.access(BASE_DIR, os.W_OK)
+)
+RUNTIME_DIR = os.path.join(tempfile.gettempdir(), "skin_disease_detection") if IS_SERVERLESS else BASE_DIR
+os.makedirs(RUNTIME_DIR, exist_ok=True)
+
 STATIC_FOLDER = os.path.join(BASE_DIR, "static")
 TEMPLATE_FOLDER = os.path.join(BASE_DIR, "templates")
-UPLOAD_FOLDER = os.path.join(STATIC_FOLDER, "uploads")
+UPLOAD_FOLDER = os.path.join(RUNTIME_DIR, "uploads") if IS_SERVERLESS else os.path.join(STATIC_FOLDER, "uploads")
 
 IMAGE_EXTENSIONS = {
     "png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif",
@@ -71,7 +82,7 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 app = Flask(__name__, static_folder=STATIC_FOLDER, template_folder=TEMPLATE_FOLDER)
 
 # Configure persistent secret key for sessions
-secret_key_file = os.path.join(BASE_DIR, ".secret_key")
+secret_key_file = os.path.join(RUNTIME_DIR, ".secret_key")
 if os.environ.get("SECRET_KEY"):
     app.secret_key = os.environ.get("SECRET_KEY")
 elif os.path.exists(secret_key_file):
@@ -81,7 +92,7 @@ elif os.path.exists(secret_key_file):
     except Exception:
         app.secret_key = "skin_disease_detection_secret_key_2026"
 else:
-    key = secrets.token_hex(24)
+    key = "skin_disease_detection_secret_key_2026" if IS_SERVERLESS else secrets.token_hex(24)
     try:
         with open(secret_key_file, "w", encoding="utf-8") as f:
             f.write(key)
@@ -90,6 +101,16 @@ else:
     app.secret_key = key
 
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+
+
+@app.route("/static/uploads/<path:filename>")
+def serve_uploaded_file(filename):
+    """Serves uploaded lesion images from writable UPLOAD_FOLDER (local or serverless /tmp)."""
+    target = os.path.join(app.config["UPLOAD_FOLDER"], filename)
+    if os.path.exists(target):
+        return send_from_directory(app.config["UPLOAD_FOLDER"], filename)
+    bundled_uploads = os.path.join(STATIC_FOLDER, "uploads")
+    return send_from_directory(bundled_uploads, filename)
 
 
 # --------------------------------------------------
@@ -173,7 +194,7 @@ if os.environ.get("WERKZEUG_RUN_MAIN") == "true":
 # --------------------------------------------------
 
 def get_db():
-    db_path = os.path.join(BASE_DIR, "skin_disease.db")
+    db_path = os.path.join(RUNTIME_DIR, "skin_disease.db")
     connection = sqlite3.connect(db_path, timeout=10.0)
     connection.row_factory = sqlite3.Row
     try:
@@ -260,12 +281,11 @@ def check_image_quality_pil(pil_img):
     """
     Checks an already-decoded RGB PIL image for skin tissue presence, blurriness,
     and extreme brightness/exposure issues (downscaled for <3ms analysis).
-    Returns warning message if quality issues detected, else None.
+    Works with OpenCV locally and pure NumPy/PIL on serverless platforms.
     """
     try:
         from PIL import Image  # type: ignore
         import numpy as np  # type: ignore
-        import cv2  # type: ignore
 
         small = pil_img if pil_img.mode == "RGB" else pil_img.convert("RGB")
         if max(small.size) > 512:
@@ -273,14 +293,25 @@ def check_image_quality_pil(pil_img):
             small.thumbnail((512, 512), Image.Resampling.BILINEAR)
 
         img_np = np.array(small)
-        gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)  # type: ignore
-        laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())  # type: ignore
-        mean_brightness = float(gray.mean())
-
-        # Check for skin pixels in YCrCb color space (Cr in [133, 173], Cb in [77, 127])
-        ycrcb = cv2.cvtColor(img_np, cv2.COLOR_RGB2YCrCb)  # type: ignore
-        skin_mask = cv2.inRange(ycrcb, np.array([0, 133, 77]), np.array([255, 173, 127]))  # type: ignore
-        skin_ratio = float(np.mean(skin_mask > 0))
+        try:
+            import cv2  # type: ignore
+            gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)  # type: ignore
+            laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())  # type: ignore
+            mean_brightness = float(gray.mean())
+            ycrcb = cv2.cvtColor(img_np, cv2.COLOR_RGB2YCrCb)  # type: ignore
+            skin_mask = cv2.inRange(ycrcb, np.array([0, 133, 77]), np.array([255, 173, 127]))  # type: ignore
+            skin_ratio = float(np.mean(skin_mask > 0))
+        except ImportError:
+            r = img_np[:, :, 0].astype(np.float32)
+            g = img_np[:, :, 1].astype(np.float32)
+            b = img_np[:, :, 2].astype(np.float32)
+            gray = 0.299 * r + 0.587 * g + 0.114 * b
+            mean_brightness = float(gray.mean())
+            lap = -4.0 * gray[1:-1, 1:-1] + gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:]
+            laplacian_var = float(np.var(lap)) if lap.size else 50.0
+            cr = (r - gray) * 0.713 + 128.0
+            cb = (b - gray) * 0.564 + 128.0
+            skin_ratio = float(np.mean((cr >= 133) & (cr <= 173) & (cb >= 77) & (cb <= 127)))
 
         if skin_ratio < 0.10:
             return "Warning: Uploaded image does not appear to show a skin surface clearly. For best AI diagnostic accuracy, please upload a close-up photo of the affected skin area."
@@ -812,6 +843,21 @@ def predict():
                 [pil_img], raw_filename=raw_filename
             )
 
+        image_data_uri = None
+        if IS_SERVERLESS:
+            try:
+                import base64 as _b64
+                import io as _io
+                from PIL import Image as _Img
+                thumb_src = pil_images[0] if is_video_file(raw_filename) else pil_img
+                thumb = thumb_src.convert("RGB").copy()
+                thumb.thumbnail((720, 720), _Img.Resampling.BILINEAR)
+                buf = _io.BytesIO()
+                thumb.save(buf, format="JPEG", quality=85)
+                image_data_uri = "data:image/jpeg;base64," + _b64.b64encode(buf.getvalue()).decode("ascii")
+            except Exception:
+                image_data_uri = None
+
         if differential_diagnoses and isinstance(differential_diagnoses[0].get("medical_info"), dict):
             medical_data = differential_diagnoses[0]["medical_info"]
         else:
@@ -861,6 +907,7 @@ def predict():
             disease=real_disease_name,
             confidence=display_confidence,
             image=filename,
+            image_data_uri=image_data_uri,
             medical_data=medical_data,
             differential_diagnoses=differential_diagnoses,
             engine_source=engine_source,
@@ -1093,7 +1140,7 @@ def api_set_gemini_key():
 
     session["gemini_api_key"] = key
     os.environ["GEMINI_API_KEY"] = key
-    key_file = os.path.join(BASE_DIR, ".gemini_key")
+    key_file = os.path.join(RUNTIME_DIR, ".gemini_key") if IS_SERVERLESS else os.path.join(BASE_DIR, ".gemini_key")
     try:
         with open(key_file, "w", encoding="utf-8") as f:
             f.write(key)

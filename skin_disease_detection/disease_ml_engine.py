@@ -12,6 +12,7 @@ import json
 import time
 import hashlib
 import threading
+import tempfile
 import base64
 import io
 import logging
@@ -238,8 +239,9 @@ class SkinDiseaseMLEngine:
             if val and len(val.strip()) > 10:
                 return val.strip()
 
-        # Check for .gemini_key file in project
+        # Check for .gemini_key file in project or serverless temp dir
         key_files = [
+            os.path.join(tempfile.gettempdir(), "skin_disease_detection", ".gemini_key"),
             os.path.join(self.base_dir, ".gemini_key"),
             os.path.join(self.parent_dir, ".gemini_key")
         ]
@@ -532,36 +534,41 @@ class SkinDiseaseMLEngine:
             "spot_count": 0
         }
 
-        if cv2 is None:
-            return metrics
-
         try:
             small_rgb = self._downscale_rgb(pil_img, max_side=384)
             img_np = np.array(small_rgb)
-            gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
 
             mean_r = float(np.mean(img_np[:, :, 0]))
             mean_g = float(np.mean(img_np[:, :, 1]))
             mean_b = float(np.mean(img_np[:, :, 2]))
-
             metrics["erythema_index"] = round((mean_r + 1.0) / (mean_g + mean_b + 1.0), 3)
-            metrics["melanin_index"] = round(float(np.mean(gray < 75)), 3)
-            metrics["texture_variance"] = round(float(cv2.Laplacian(gray, cv2.CV_64F).var()), 1)
 
             std_r = float(np.std(img_np[:, :, 0]))
             std_g = float(np.std(img_np[:, :, 1]))
             std_b = float(np.std(img_np[:, :, 2]))
             metrics["color_variance"] = round((std_r + std_g + std_b) / 3.0, 1)
 
-            h_flip = cv2.flip(gray, 1)
-            diff_h = np.mean(np.abs(gray.astype(np.float32) - h_flip.astype(np.float32))) / 255.0
-            metrics["asymmetry_score"] = round(float(diff_h), 3)
+            if cv2 is not None:
+                gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
+                metrics["melanin_index"] = round(float(np.mean(gray < 75)), 3)
+                metrics["texture_variance"] = round(float(cv2.Laplacian(gray, cv2.CV_64F).var()), 1)
+                h_flip = cv2.flip(gray, 1)
+                diff_h = np.mean(np.abs(gray.astype(np.float32) - h_flip.astype(np.float32))) / 255.0
+                metrics["asymmetry_score"] = round(float(diff_h), 3)
 
-            blur = cv2.GaussianBlur(gray, (5, 5), 0)
-            _, thresh = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-            contours, _ = cv2.findContours(thresh, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
-            small_spots = [c for c in contours if 10 < cv2.contourArea(c) < 350]
-            metrics["spot_count"] = len(small_spots)
+                blur = cv2.GaussianBlur(gray, (5, 5), 0)
+                _, thresh = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+                contours, _ = cv2.findContours(thresh, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
+                small_spots = [c for c in contours if 10 < cv2.contourArea(c) < 350]
+                metrics["spot_count"] = len(small_spots)
+            else:
+                gray = (0.299 * img_np[:, :, 0] + 0.587 * img_np[:, :, 1] + 0.114 * img_np[:, :, 2]).astype(np.float32)
+                metrics["melanin_index"] = round(float(np.mean(gray < 75)), 3)
+                if gray.shape[0] > 2 and gray.shape[1] > 2:
+                    lap = (-4.0 * gray[1:-1, 1:-1] + gray[:-2, 1:-1] + gray[2:, 1:-1] + gray[1:-1, :-2] + gray[1:-1, 2:])
+                    metrics["texture_variance"] = round(float(np.var(lap)), 1)
+                diff_h = np.mean(np.abs(gray - np.fliplr(gray))) / 255.0
+                metrics["asymmetry_score"] = round(float(diff_h), 3)
 
         except Exception as e:
             logging.debug(f"Computer vision metric extraction note: {e}")
@@ -876,8 +883,9 @@ def get_ml_engine(lazy_load: bool = True, warmup: bool = True) -> SkinDiseaseMLE
     if _engine_instance is None:
         with _engine_lock:
             if _engine_instance is None:
+                is_serverless = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
                 _engine_instance = SkinDiseaseMLEngine(lazy_load=lazy_load)
-                if lazy_load and warmup:
+                if lazy_load and warmup and not is_serverless:
                     _engine_instance.start_background_warmup()
     return _engine_instance
 

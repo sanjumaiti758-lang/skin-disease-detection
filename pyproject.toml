@@ -1,0 +1,8 @@
+[project]
+name = "skin-disease-detection"
+version = "1.0.0"
+description = "AI Skin Disease Detection Portal"
+requires-python = ">=3.11"
+
+[tool.vercel]
+entrypoint = "skin_disease_detection.app:app"

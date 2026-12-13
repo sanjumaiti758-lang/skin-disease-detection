@@ -63,7 +63,7 @@
         {% endif %}
 
         <div class="result-header">
-            <img src="{{ url_for('static', filename='uploads/' + image) }}" class="result-image" alt="Uploaded Skin Lesion">
+            <img src="{{ image_data_uri or url_for('static', filename='uploads/' + image) }}" class="result-image" alt="Uploaded Skin Lesion">
 
             <div class="result-summary">
                 <div>

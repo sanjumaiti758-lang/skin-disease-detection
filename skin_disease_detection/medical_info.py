@@ -10,6 +10,7 @@ Patients must consult a qualified medical professional or dermatologist for offi
 import os
 import json
 import threading
+import tempfile
 
 try:
     from .disease_nlp import correct_disease_name
@@ -1206,7 +1207,13 @@ DEFAULT_MEDICAL_INFO = {
 
 
 _VALID_URGENCY_LEVELS = {"routine", "moderate", "high", "immediate"}
-_AI_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ai_medical_cache.json")
+_MOD_DIR = os.path.dirname(os.path.abspath(__file__))
+_IS_READONLY_ENV = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV") or not os.access(_MOD_DIR, os.W_OK))
+_AI_CACHE_FILE = (
+    os.path.join(tempfile.gettempdir(), ".ai_medical_cache.json")
+    if _IS_READONLY_ENV
+    else os.path.join(_MOD_DIR, ".ai_medical_cache.json")
+)
 _AI_CACHE_LOCK = threading.Lock()
 
 
