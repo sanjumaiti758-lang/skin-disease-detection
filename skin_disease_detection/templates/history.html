@@ -28,13 +28,11 @@
         <div class="history-header-bar">
             <div>
                 <h1>Medical Analysis History</h1>
-                <small style="color: #64748b; font-weight: 500;">Showing {{ predictions|length }} valid scan{{ '' if predictions|length == 1 else 's' }}</small>
+                <small id="history-count" style="color: #64748b; font-weight: 500;">Showing {{ predictions|length }} valid scan{{ '' if predictions|length == 1 else 's' }}</small>
             </div>
-            {% if predictions %}
-            <form action="{{ url_for('clear_history') }}" method="POST" onsubmit="return confirm('Are you sure you want to delete all analysis history?');" style="margin:0;">
+            <form id="clear-history-form" action="{{ url_for('clear_history') }}" method="POST" onsubmit="return confirmClearAllHistory();" style="margin:0; {{ '' if predictions else 'display:none;' }}">
                 <button type="submit" class="button button-danger button-sm">🗑️ Clear All History</button>
             </form>
-            {% endif %}
         </div>
 
         {% with messages = get_flashed_messages() %}
@@ -52,9 +50,7 @@
         </div>
         {% endif %}
 
-        {% if predictions %}
-
-        <table class="history-table">
+        <table id="history-table" class="history-table" style="{{ '' if predictions else 'display:none;' }}">
             <thead>
                 <tr>
                     <th>Image</th>
@@ -66,11 +62,13 @@
                     <th>Action</th>
                 </tr>
             </thead>
-            <tbody>
+            <tbody id="history-tbody">
                 {% for item in predictions %}
-                <tr>
+                <tr data-scan-uid="{{ item.get('scan_uid') or '' }}" data-created-at="{{ item['created_at'] }}">
                     <td>
-                        <img src="{{ url_for('static', filename='uploads/' + item['image']) }}" class="history-thumb" alt="Scan thumbnail">
+                        <img src="{{ item['image_data'] if (not item.get('has_disk_file') and item.get('image_data')) else url_for('static', filename='uploads/' + item['image']) }}"
+                             {% if item.get('image_data') %}onerror="this.onerror=null;this.src='{{ item['image_data'] }}';"{% endif %}
+                             class="history-thumb" alt="Scan thumbnail">
                     </td>
                     <td>
                         <strong>{{ item['medical_data'].get('disease_name', item['prediction']) }}</strong><br>
@@ -99,7 +97,7 @@
                         <small>{{ item['created_at'] }}</small>
                     </td>
                     <td>
-                        <form action="{{ url_for('delete_history_item', prediction_id=item['id']) }}" method="POST" onsubmit="return confirm('Delete this analysis record?');" style="margin:0;">
+                        <form action="{{ url_for('delete_history_item', prediction_id=item['id']) }}" method="POST" onsubmit="return handleDeleteServerRow(this, '{{ item.get('scan_uid') or '' }}');" style="margin:0;">
                             <button type="submit" class="button button-danger button-sm">🗑️ Delete</button>
                         </form>
                     </td>
@@ -108,16 +106,216 @@
             </tbody>
         </table>
 
-        {% else %}
-
-        <div class="empty-state-box">
+        <div id="empty-state-box" class="empty-state-box" style="{{ 'display:none;' if predictions else '' }}">
             <span style="font-size: 3rem;">📋</span>
-            <p class="empty-state">No prediction history available for this session. Upload or capture a skin lesion scan on the Home page to get an AI analysis.</p>
+            <p class="empty-state">No prediction history available yet. Upload or capture a skin lesion scan on the Home page to get an AI analysis.</p>
             <a href="{{ url_for('index') }}" class="button">Go to Analysis Portal</a>
         </div>
-
-        {% endif %}
     </div>
+
+    <script>
+        const STORAGE_KEY = 'skin_ai_history_v1';
+        const CURRENT_SCOPE = {{ (history_scope or 'guest')|tojson }};
+        const IS_LOGGED_IN = {{ logged_in|tojson }};
+
+        function readLocalHistory() {
+            try {
+                const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+                return Array.isArray(raw) ? raw : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function writeLocalHistory(items) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+            } catch (e) {}
+        }
+
+        function removeLocalByUid(uid) {
+            if (!uid) return;
+            const filtered = readLocalHistory().filter(x => x && x.scan_uid !== uid);
+            writeLocalHistory(filtered);
+        }
+
+        function scopeMatches(item) {
+            if (!item) return false;
+            const s = item.scope || 'guest';
+            if (IS_LOGGED_IN) {
+                return s === 'guest' || s === CURRENT_SCOPE;
+            }
+            return s === 'guest';
+        }
+
+        function updateHistoryVisibility() {
+            const tbody = document.getElementById('history-tbody');
+            const count = tbody ? tbody.querySelectorAll('tr').length : 0;
+            const table = document.getElementById('history-table');
+            const emptyBox = document.getElementById('empty-state-box');
+            const clearForm = document.getElementById('clear-history-form');
+            const countEl = document.getElementById('history-count');
+
+            if (countEl) {
+                countEl.textContent = `Showing ${count} valid scan${count === 1 ? '' : 's'}`;
+            }
+            if (table) table.style.display = count > 0 ? '' : 'none';
+            if (clearForm) clearForm.style.display = count > 0 ? '' : 'none';
+            if (emptyBox) emptyBox.style.display = count > 0 ? 'none' : '';
+        }
+
+        function handleDeleteServerRow(formEl, scanUid) {
+            if (!confirm('Delete this analysis record?')) return false;
+            removeLocalByUid(scanUid);
+            return true;
+        }
+
+        function confirmClearAllHistory() {
+            if (!confirm('Are you sure you want to delete all analysis history?')) return false;
+            const remaining = readLocalHistory().filter(item => !scopeMatches(item));
+            writeLocalHistory(remaining);
+            return true;
+        }
+
+        function buildLocalHistoryRow(item) {
+            const tr = document.createElement('tr');
+            tr.setAttribute('data-scan-uid', item.scan_uid || '');
+            tr.setAttribute('data-created-at', item.created_at || '');
+
+            // Image cell
+            const tdImg = document.createElement('td');
+            const img = document.createElement('img');
+            img.className = 'history-thumb';
+            img.alt = 'Scan thumbnail';
+            img.src = item.image_thumb || '';
+            tdImg.appendChild(img);
+            tr.appendChild(tdImg);
+
+            // Prediction & Urgency cell
+            const tdPred = document.createElement('td');
+            const strong = document.createElement('strong');
+            strong.textContent = item.disease || 'Skin Condition';
+            tdPred.appendChild(strong);
+            tdPred.appendChild(document.createElement('br'));
+            if (item.icd10_code) {
+                const icdSpan = document.createElement('span');
+                icdSpan.className = 'icd10-badge';
+                icdSpan.style.cssText = 'font-size:0.75rem; margin:4px 0; display:inline-block;';
+                icdSpan.textContent = item.icd10_code;
+                tdPred.appendChild(icdSpan);
+                tdPred.appendChild(document.createElement('br'));
+            }
+            const urgSpan = document.createElement('span');
+            const validLevels = ['routine', 'moderate', 'high', 'immediate'];
+            const lvl = validLevels.includes(item.urgency_level) ? item.urgency_level : 'moderate';
+            urgSpan.className = `badge badge-${lvl}`;
+            urgSpan.textContent = item.urgency || 'Consultation Recommended';
+            tdPred.appendChild(urgSpan);
+            tr.appendChild(tdPred);
+
+            // Confidence cell
+            const tdConf = document.createElement('td');
+            const confSpan = document.createElement('span');
+            confSpan.className = 'confidence-pill';
+            confSpan.textContent = item.confidence || '100%';
+            tdConf.appendChild(confSpan);
+            tr.appendChild(tdConf);
+
+            // Specialist & Department cell
+            const tdDept = document.createElement('td');
+            const sm1 = document.createElement('small');
+            const b1 = document.createElement('strong');
+            b1.textContent = 'Dept: ';
+            sm1.appendChild(b1);
+            sm1.appendChild(document.createTextNode(item.department || 'Dermatology'));
+            tdDept.appendChild(sm1);
+            tdDept.appendChild(document.createElement('br'));
+            const sm2 = document.createElement('small');
+            const b2 = document.createElement('strong');
+            b2.textContent = 'Specialist: ';
+            sm2.appendChild(b2);
+            sm2.appendChild(document.createTextNode(item.specialist || 'Dermatologist'));
+            tdDept.appendChild(sm2);
+            tr.appendChild(tdDept);
+
+            // Medicines cell
+            const tdMed = document.createElement('td');
+            const ul = document.createElement('ul');
+            ul.className = 'mini-med-list';
+            (item.medicines || []).slice(0, 3).forEach(med => {
+                const li = document.createElement('li');
+                const pill = document.createElement('span');
+                pill.className = 'med-pill-sm';
+                pill.textContent = med;
+                li.appendChild(pill);
+                ul.appendChild(li);
+            });
+            tdMed.appendChild(ul);
+            tr.appendChild(tdMed);
+
+            // Date cell
+            const tdDate = document.createElement('td');
+            const smDate = document.createElement('small');
+            smDate.textContent = item.created_at || '';
+            tdDate.appendChild(smDate);
+            tr.appendChild(tdDate);
+
+            // Action cell
+            const tdAct = document.createElement('td');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'button button-danger button-sm';
+            btn.textContent = '🗑️ Delete';
+            btn.onclick = async function () {
+                if (!confirm('Delete this analysis record?')) return;
+                removeLocalByUid(item.scan_uid);
+                tr.remove();
+                updateHistoryVisibility();
+                if (item.scan_uid) {
+                    try {
+                        await fetch(`/history/delete-uid/${encodeURIComponent(item.scan_uid)}`, { method: 'POST' });
+                    } catch (e) {}
+                }
+            };
+            tdAct.appendChild(btn);
+            tr.appendChild(tdAct);
+
+            return tr;
+        }
+
+        window.addEventListener('DOMContentLoaded', function () {
+            const tbody = document.getElementById('history-tbody');
+            if (!tbody) return;
+
+            const existingUids = new Set();
+            tbody.querySelectorAll('tr[data-scan-uid]').forEach(tr => {
+                const uid = tr.getAttribute('data-scan-uid');
+                if (uid) existingUids.add(uid);
+            });
+
+            const localItems = readLocalHistory().filter(item =>
+                item && item.scan_uid && !existingUids.has(item.scan_uid) && scopeMatches(item)
+            );
+
+            if (localItems.length > 0) {
+                localItems.forEach(item => {
+                    const row = buildLocalHistoryRow(item);
+                    tbody.appendChild(row);
+                });
+
+                // Sort all rows newest-first by data-created-at
+                const allRows = Array.from(tbody.querySelectorAll('tr'));
+                allRows.sort((a, b) => {
+                    const da = a.getAttribute('data-created-at') || '';
+                    const db = b.getAttribute('data-created-at') || '';
+                    return db.localeCompare(da);
+                });
+                allRows.forEach(r => tbody.appendChild(r));
+            }
+
+            updateHistoryVisibility();
+        });
+    </script>
 
 </body>
 

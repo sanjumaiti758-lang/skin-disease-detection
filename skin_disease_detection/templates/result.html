@@ -348,6 +348,44 @@
                 eq.style.display = 'none';
             }
         }
+
+        // Persist scan summary in browser localStorage so View Analysis History
+        // works across stateless serverless instances on Vercel.
+        (function saveScanToLocalHistory() {
+            const scanUid = {{ (scan_uid or '')|tojson }};
+            if (!scanUid) return;
+            try {
+                const STORAGE_KEY = 'skin_ai_history_v1';
+                const entry = {
+                    scan_uid: scanUid,
+                    id: {{ (prediction_id or 0)|tojson }},
+                    scope: {{ (history_scope or 'guest')|tojson }},
+                    disease: {{ (medical_data['disease_name'] if medical_data.get('disease_name') else disease)|tojson }},
+                    icd10_code: {{ (medical_data.get('icd10_code') or '')|tojson }},
+                    urgency: {{ (medical_data.get('urgency') or 'Consultation Recommended')|tojson }},
+                    urgency_level: {{ (medical_data.get('urgency_level') or 'moderate')|tojson }},
+                    confidence: {{ (confidence ~ '%')|tojson }},
+                    department: {{ (medical_data.get('department') or 'General Dermatology')|tojson }},
+                    specialist: {{ (medical_data.get('specialist') or 'Dermatologist')|tojson }},
+                    medicines: {{ (medical_data.get('medicines') or [])[:3]|tojson }},
+                    image_thumb: {{ (history_thumb_uri or image_data_uri or '')|tojson }},
+                    created_at: {{ (created_at or '')|tojson }}
+                };
+                let items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+                if (!Array.isArray(items)) items = [];
+                items = items.filter(x => x && x.scan_uid !== scanUid);
+                items.unshift(entry);
+                items = items.slice(0, 40);
+                while (items.length > 0) {
+                    try {
+                        localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+                        break;
+                    } catch (e) {
+                        items.pop();
+                    }
+                }
+            } catch (e) {}
+        })();
     </script>
 </body>
 

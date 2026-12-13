@@ -227,6 +227,8 @@ def create_database():
             icd10_code TEXT,
             category TEXT,
             differential_json TEXT,
+            scan_uid TEXT,
+            image_data TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(user_id) REFERENCES users(id)
         )
@@ -253,6 +255,10 @@ def create_database():
         cursor.execute("ALTER TABLE predictions ADD COLUMN category TEXT")
     if "differential_json" not in existing_cols:
         cursor.execute("ALTER TABLE predictions ADD COLUMN differential_json TEXT")
+    if "scan_uid" not in existing_cols:
+        cursor.execute("ALTER TABLE predictions ADD COLUMN scan_uid TEXT")
+    if "image_data" not in existing_cols:
+        cursor.execute("ALTER TABLE predictions ADD COLUMN image_data TEXT")
 
     connection.commit()
     connection.close()
@@ -847,19 +853,26 @@ def predict():
             )
 
         image_data_uri = None
-        if IS_SERVERLESS:
-            try:
-                import base64 as _b64
-                import io as _io
-                from PIL import Image as _Img
-                thumb_src = pil_images[0] if is_video_file(raw_filename) else pil_img
-                thumb = thumb_src.convert("RGB").copy()
-                thumb.thumbnail((720, 720), _Img.Resampling.BILINEAR)
+        history_thumb_uri = None
+        try:
+            import base64 as _b64
+            import io as _io
+            from PIL import Image as _Img
+            thumb_src = (pil_images[0] if is_video_file(raw_filename) else pil_img).convert("RGB")
+            if IS_SERVERLESS:
+                preview_img = thumb_src.copy()
+                preview_img.thumbnail((720, 720), _Img.Resampling.BILINEAR)
                 buf = _io.BytesIO()
-                thumb.save(buf, format="JPEG", quality=85)
+                preview_img.save(buf, format="JPEG", quality=85)
                 image_data_uri = "data:image/jpeg;base64," + _b64.b64encode(buf.getvalue()).decode("ascii")
-            except Exception:
-                image_data_uri = None
+
+            small_thumb = thumb_src.copy()
+            small_thumb.thumbnail((160, 160), _Img.Resampling.BILINEAR)
+            tbuf = _io.BytesIO()
+            small_thumb.save(tbuf, format="JPEG", quality=72)
+            history_thumb_uri = "data:image/jpeg;base64," + _b64.b64encode(tbuf.getvalue()).decode("ascii")
+        except Exception:
+            pass
 
         if differential_diagnoses and isinstance(differential_diagnoses[0].get("medical_info"), dict):
             medical_data = differential_diagnoses[0]["medical_info"]
@@ -870,6 +883,9 @@ def predict():
         is_low_confidence = display_confidence < 40.0
 
         import json
+        from datetime import datetime, timezone
+        scan_uid = secrets.token_hex(12)
+        created_at_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         icd10 = medical_data.get("icd10_code", "")
         category = medical_data.get("category", "")
         diff_json = json.dumps([{
@@ -882,8 +898,8 @@ def predict():
         cursor = connection.cursor()
         cursor.execute(
             """
-            INSERT INTO predictions (user_id, image, prediction, confidence, icd10_code, category, differential_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO predictions (user_id, image, prediction, confidence, icd10_code, category, differential_json, scan_uid, image_data, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -892,7 +908,10 @@ def predict():
                 confidence,
                 icd10,
                 category,
-                diff_json
+                diff_json,
+                scan_uid,
+                history_thumb_uri,
+                created_at_str
             )
         )
         prediction_id = cursor.lastrowid
@@ -911,6 +930,11 @@ def predict():
             confidence=display_confidence,
             image=filename,
             image_data_uri=image_data_uri,
+            history_thumb_uri=history_thumb_uri,
+            scan_uid=scan_uid,
+            prediction_id=prediction_id,
+            created_at=created_at_str,
+            history_scope=(f"user_{user_id}" if user_id else "guest"),
             medical_data=medical_data,
             differential_diagnoses=differential_diagnoses,
             engine_source=engine_source,
@@ -962,9 +986,12 @@ def history():
     for row in rows:
         item = dict(row)
         img_name = item.get("image") or ""
-        if not img_name or not os.path.exists(os.path.join(upload_folder, img_name)):
+        has_disk_file = bool(img_name and os.path.exists(os.path.join(upload_folder, img_name)))
+        has_inline_thumb = bool(item.get("image_data"))
+        if not has_disk_file and not has_inline_thumb:
             continue
 
+        item["has_disk_file"] = has_disk_file
         med_data = get_medical_info(item["prediction"], exact_only=True)
         if item.get("icd10_code") and "R21" in med_data.get("icd10_code", ""):
             med_data["icd10_code"] = item["icd10_code"]
@@ -979,6 +1006,7 @@ def history():
     return render_template(
         "history.html",
         predictions=predictions,
+        history_scope=(f"user_{user_id}" if user_id else "guest"),
         is_guest=(user_id is None),
         logged_in=(user_id is not None)
     )
@@ -1037,6 +1065,38 @@ def delete_history_item(prediction_id):
         connection.close()
 
     return redirect(url_for("history"))
+
+
+@app.route("/history/delete-uid/<scan_uid>", methods=["POST"])
+def delete_history_by_uid(scan_uid):
+    """Deletes a prediction record by globally unique scan_uid (safe across serverless containers)."""
+    user_id = session.get("user_id")
+    guest_preds = session.get("guest_predictions", [])
+
+    connection = get_db()
+    try:
+        if user_id:
+            row = connection.execute(
+                "SELECT id, image FROM predictions WHERE scan_uid = ? AND (user_id = ? OR user_id IS NULL)",
+                (scan_uid, user_id)
+            ).fetchone()
+        else:
+            row = connection.execute(
+                "SELECT id, image FROM predictions WHERE scan_uid = ? AND user_id IS NULL",
+                (scan_uid,)
+            ).fetchone()
+
+        if row is not None:
+            pid = row["id"]
+            image_filename = row["image"]
+            connection.execute("DELETE FROM predictions WHERE id = ?", (pid,))
+            connection.commit()
+            _cleanup_unused_upload(connection, image_filename)
+            if pid in guest_preds:
+                session["guest_predictions"] = [x for x in guest_preds if x != pid]
+        return jsonify({"success": True})
+    finally:
+        connection.close()
 
 
 @app.route("/history/clear", methods=["POST"])
