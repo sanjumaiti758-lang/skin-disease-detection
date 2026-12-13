@@ -6,9 +6,12 @@ import sqlite3
 import secrets
 import tempfile
 
-from dotenv import load_dotenv
-
-load_dotenv()
+try:
+    from dotenv import load_dotenv  # type: ignore
+    load_dotenv()
+except ImportError:
+    def load_dotenv(*args, **kwargs):
+        return False
 
 # Suppress noisy C++ TensorFlow logs and warnings in terminal
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
